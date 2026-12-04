@@ -43,7 +43,8 @@
 <body>
 <header>
   <strong>Unity WebGL Player</strong>
-  <button class="main" id="pick">Choisir le dossier du build</button>
+  <button class="main" id="pick">Choisir un dossier</button>
+  <button class="main" id="pickZip">Choisir un .zip</button>
   <button id="reload" disabled title="Relit le dossier sur le disque (apres un nouveau build)">Recharger</button>
   <select id="preset">
     <option value="960x600">960 x 600 (itch par defaut)</option>
@@ -57,16 +58,20 @@
   <button id="fs" disabled>Plein ecran</button>
   <span id="name"></span>
   <input id="dirInput" type="file" webkitdirectory multiple hidden>
+  <input id="zipInput" type="file" accept=".zip,application/zip" hidden>
 </header>
 
 <main id="main">
   <div id="wrap"></div>
   <div id="bar"><div></div></div>
   <div id="drop">
-    <p><b>Glisse ici le dossier de ton build WebGL</b><br>
-       (celui qui contient <code>index.html</code> et <code>Build/</code>)<br>
+    <p><b>Glisse ici le dossier de ton build WebGL, ou son fichier .zip</b><br>
+       (le dossier qui contient <code>index.html</code> et <code>Build/</code>)<br>
        ou</p>
-    <button class="main" id="pick2" style="font-size:16px;padding:10px 22px">Parcourir l'ordinateur...</button>
+    <div style="display:flex;gap:10px">
+      <button class="main" id="pick2" style="font-size:16px;padding:10px 22px">Choisir un dossier...</button>
+      <button class="main" id="pickZip2" style="font-size:16px;padding:10px 22px">Choisir un .zip...</button>
+    </div>
     <p style="font-size:13px;opacity:.7">Rien n'est envoye sur Internet : tout reste dans ton navigateur.</p>
   </div>
 </main>
