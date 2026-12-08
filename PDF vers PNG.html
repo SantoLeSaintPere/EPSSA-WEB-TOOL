@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF vers PNG</title>
+<meta name="claude:search" content="Outil qui convertit chaque page d'un PDF en image PNG, directement dans le navigateur, sans envoi sur un serveur. On dépose un PDF, on choisit la résolution et les pages, puis on enregistre les PNG dans un dossier local ou dans une archive ZIP, ou on crée une vidéo diaporama MP4 des pages avec durée et fondu réglables. Mise en page sobre façon plan de métro, avec une bande de vignettes des pages. Aussi appelé convertisseur PDF en images, export de pages PDF.">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: outil net et calme, on l'ouvre, on convertit, on repart.
+   IDEA: une ligne de métro — chaque page du PDF est une station sur la ligne.
+   PICTURE: l'outil lui-même : zone de dépôt puis bande de vignettes reliées par la ligne.
+   COLOUR and TYPE: blanc, noir, ligne rouge #e6261f, bleu #0a5cff pour l'action ; Figtree 800 + Figtree.
+   LAYOUT: une colonne de 900px, titre modeste, outil juste dessous, réglages en ligne, sortie en bas. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#111,#eef0f3);--mute:light-dark(#5b6170,#9aa3b2);--line:light-dark(#e3e5ea,#262b35);--card:light-dark(#f6f7f9,#161a22);--red:#e6261f;--blue:#0a5cff;--green:#00a05a;--amber:#ffb400}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:900px;margin:0 auto;padding:clamp(24px,4vw,48px) max(4vw,16px) 64px}
+h1{font-size:clamp(32px,6vw,44px);line-height:1.05;font-weight:800;margin:0 0 6px;text-wrap:balance}
+button,input,select{font:inherit;font-size:16px}
+button{min-height:44px;padding:0 18px;border-radius:999px;border:2px solid var(--ink);background:transparent;color:var(--ink);font-weight:600;cursor:pointer}
+button.main{background:var(--blue);border-color:var(--blue);color:#fff}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.lead{color:var(--mute);margin:0 0 24px;max-width:60ch}
+.drop{position:relative;display:flex;align-items:center;gap:20px;padding:26px;border:3px dashed var(--line);border-radius:22px;cursor:pointer;transition:border-color .15s,background .15s}
+.drop.over,.drop:hover{border-color:var(--red);background:var(--card)}
+.drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.doc{flex:none;width:64px;height:80px;border-radius:6px;background:var(--red);position:relative;box-shadow:6px 6px 0 var(--ink)}
+.doc::after{content:"PDF";position:absolute;bottom:10px;left:0;right:0;text-align:center;color:#fff;font-weight:800;letter-spacing:.02em}
+.drop b{display:block;font-size:20px}
+.drop span{color:var(--mute)}
+</style>
+<h1>PDF vers PNG</h1>
+<p class="lead">Chaque page du PDF devient une image PNG, ou une diapositive dans une vidéo. Tout se passe dans ton navigateur : le fichier n'est envoyé nulle part.</p>
+<label class="drop" id="drop">
+  <div class="doc"></div>
+  <div><b id="dropT">Dépose un PDF ici</b><span id="dropS">ou touche pour en choisir un</span></div>
+  <input type="file" id="file" accept="application/pdf,.pdf">
+</label>
+
+<style>
+.set{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:22px 0}
+.set label{display:grid;gap:6px;font-weight:600;font-size:14px}
+.set input,.set select{min-height:44px;padding:0 12px;border:2px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);width:100%}
+.set small{color:var(--mute);font-weight:400;font-size:13px}
+.go{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.bar{flex:1 1 200px;height:8px;border-radius:9px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--red);transition:width .2s}
+#stat{color:var(--mute);font-size:14px;white-space:nowrap}
+@media(max-width:600px){.set{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div id="opts" class="hide">
+  <div class="set">
+    <label>Résolution
+      <select id="dpi">
+        <option value="72">72 ppp — écran, léger</option>
+        <option value="150" selected>150 ppp — standard</option>
+        <option value="300">300 ppp — impression</option>
+        <option value="600">600 ppp — très haute</option>
+      </select>
+    </label>
+    <label>Pages <small>vide = toutes, ex. 1-3, 7</small>
+      <input id="range" placeholder="Toutes" inputmode="numeric" autocomplete="off">
+    </label>
+    <label>Nom des fichiers <small>suivi du numéro de page</small>
+      <input id="prefix" autocomplete="off">
+    </label>
+  </div>
+  <div class="go">
+    <button class="main" id="conv">Convertir</button>
+    <div class="bar"><i id="prog"></i></div>
+    <span id="stat"></span>
+  </div>
+</div>
+
+<style>
+.metro{position:relative;margin:30px 0 10px;display:flex;gap:18px;overflow-x:auto;padding:4px 4px 18px;scroll-snap-type:x mandatory}
+.metro::before{content:"";position:absolute;left:0;right:0;top:calc(50% - 16px);height:8px;background:var(--red);border-radius:8px;z-index:0}
+.st{position:relative;z-index:1;flex:none;width:120px;scroll-snap-align:start;text-align:center}
+.st img{display:block;width:100%;height:150px;object-fit:contain;background:#fff;border:3px solid var(--ink);border-radius:8px}
+.st span{display:inline-block;margin-top:8px;font-weight:800;font-size:14px;padding:2px 10px;border:3px solid var(--red);border-radius:999px;background:var(--bg)}
+.metro:empty{display:none}
+</style>
+<div class="metro" id="metro"></div>
+
+<style>
+.out{margin-top:26px;padding:22px;border-radius:22px;background:var(--card)}
+.out h2{margin:0 0 4px;font-size:22px;font-weight:800}
+.out p{margin:0 0 16px;color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.row input{flex:1 1 260px;min-height:44px;padding:0 12px;border:2px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)}
+.msg{margin-top:12px;font-weight:600}
+.msg.ok{color:var(--green)}.msg.err{color:var(--red)}
+.hint{margin-top:18px;padding-top:14px;border-top:2px solid var(--line);font-size:14px;color:var(--mute)}
+</style>
+<section class="out hide" id="out">
+  <h2>Enregistrer les images</h2>
+  <div id="deskBox" class="hide">
+    <p>Choisis le dossier de destination avec « Parcourir… » ou tape son chemin. Il est créé s'il n'existe pas.</p>
+    <div class="row">
+      <input id="dir" aria-label="Dossier de destination" spellcheck="false">
+      <button id="browse">Parcourir…</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="main" id="deskSave">Enregistrer dans le dossier</button>
+      <button id="deskOpen" class="hide">Ouvrir le dossier</button>
+    </div>
+  </div>
+  <div id="webBox">
+    <p>Choisis un dossier de ton ordinateur, ou récupère toutes les pages dans une archive ZIP.</p>
+    <div class="row">
+      <button class="main hide" id="pick">Choisir un dossier…</button>
+      <button id="zip">Télécharger le ZIP</button>
+    </div>
+  </div>
+  <div class="msg" id="msg">Clique sur « Convertir » pour préparer les PNG.</div>
+  <div class="hint hide" id="inst">Pour choisir toi-même le dossier de destination (sélecteur du Finder sur Mac) et y écrire les PNG et la vidéo directement, installe cet outil comme application depuis l'app Claude pour ordinateur.
+    <div class="row" style="margin-top:10px"><button id="instBtn">Installer comme app</button></div>
+  </div>
+</section>
+
+<style>
+.vset{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:4px 0 18px}
+.vset label{display:grid;gap:6px;font-weight:600;font-size:14px}
+.vset input,.vset select{min-height:44px;padding:0 12px;border:2px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);width:100%}
+.film{display:flex;gap:4px;margin:0 0 16px;height:14px}
+.film i{flex:1;border-radius:3px;background:var(--ink)}
+.film i.fade{flex:none;width:10px;background:linear-gradient(90deg,var(--ink),var(--red))}
+#vdur{font-weight:800;font-size:20px;white-space:nowrap}
+@media(max-width:720px){.vset{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section class="out hide" id="vid">
+  <h2>Vidéo diaporama</h2>
+  <p>Les pages sont mises bout à bout dans une vidéo MP4 (H.264), lisible par QuickTime, iMovie et la plupart des lecteurs. Les pages prises sont celles du champ « Pages » plus haut.</p>
+  <div class="vset">
+    <label>Durée par page
+      <select id="vint">
+        <option value="0.5">0,5 s</option><option value="1">1 s</option><option value="2">2 s</option>
+        <option value="3" selected>3 s</option><option value="5">5 s</option><option value="8">8 s</option>
+        <option value="10">10 s</option><option value="15">15 s</option><option value="30">30 s</option>
+      </select>
+    </label>
+    <label>Transition
+      <select id="vfade"><option value="0">Coupe franche</option><option value="0.5" selected>Fondu 0,5 s</option><option value="1">Fondu 1 s</option></select>
+    </label>
+    <label>Format
+      <select id="vfmt"><option value="land" selected>16:9 paysage</option><option value="port">9:16 portrait</option><option value="page">Comme les pages</option></select>
+    </label>
+    <label>Qualité
+      <select id="vres"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="2160">4K (lent)</option></select>
+    </label>
+    <label>Fond
+      <select id="vbg"><option value="#000000" selected>Noir</option><option value="#ffffff">Blanc</option></select>
+    </label>
+  </div>
+  <div class="film" id="film" aria-hidden="true"></div>
+  <div class="go">
+    <button class="main" id="vgo">Créer la vidéo</button>
+    <button class="hide" id="vstop">Annuler</button>
+    <div class="bar"><i id="vprog"></i></div>
+    <span id="vdur"></span>
+  </div>
+  <div class="msg" id="vmsg"></div>
+</section>
+
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const use = n => (window.claude && window.claude.use) ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
+if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+let pdf = null, baseName = "document", pages = [], dirty = true, desk = null, confirmOverwrite = false;
+const urls = [];
+
+const say = (t, kind) => { const m = $("msg"); m.textContent = t; m.className = "msg " + (kind || ""); };
+const setProg = (done, total) => { $("prog").style.width = (total ? done / total * 100 : 0) + "%"; };
+
+function parseRange(txt, max) {
+  txt = txt.trim();
+  if (!txt) return Array.from({ length: max }, (_, i) => i + 1);
+  const set = new Set();
+  for (const part of txt.split(/[,;\s]+/).filter(Boolean)) {
+    const m = part.match(/^(\d+)(?:-(\d*))?$/);
+    if (!m) throw new Error("Plage invalide : « " + part + " »");
+    const a = +m[1], b = m[2] === undefined ? a : (m[2] === "" ? max : +m[2]);
+    for (let p = Math.min(a, b); p <= Math.max(a, b); p++) if (p >= 1 && p <= max) set.add(p);
+  }
+  if (!set.size) throw new Error("Aucune page dans cette plage (le PDF en a " + max + ").");
+  return [...set].sort((x, y) => x - y);
+}
+
+const safe = s => s.replace(/[\\/:*?"<>|]+/g, "_").trim() || "page";
+const fileName = (n, total) => safe($("prefix").value) + "_" + String(n).padStart(String(total).length, "0") + ".png";
+
+async function loadFile(f) {
+  if (!f) return;
+  if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { $("dropS").textContent = "Ce fichier n'est pas un PDF."; return; }
+  if (!window.pdfjsLib) { $("dropS").textContent = "Le moteur PDF n'a pas pu se charger. Recharge la page."; return; }
+  $("dropT").textContent = f.name; $("dropS").textContent = "Lecture…";
+  try {
+    pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+  } catch (e) { $("dropS").textContent = "Impossible de lire ce PDF (" + (e.message || e) + ")."; return; }
+  baseName = safe(f.name.replace(/\.pdf$/i, ""));
+  $("prefix").value = baseName;
+  $("dir").value = "~/Downloads/" + baseName + "_png";
+  $("dropS").textContent = pdf.numPages + (pdf.numPages > 1 ? " pages" : " page") + " · touche pour changer de fichier";
+  $("opts").classList.remove("hide");
+  $("out").classList.remove("hide");
+  $("vid").classList.remove("hide");
+  markDirty();
+  $("stat").textContent = "";
+}
+
+function markDirty() {
+  dirty = true; confirmOverwrite = false;
+  setPngReady(false);
+  setProg(0, 1);
+  updateFilm();
+}
+
+function setPngReady(ok) {
+  ["deskSave", "pick", "zip"].forEach(id => { $(id).disabled = !ok; });
+  if (!ok) say("Clique sur « Convertir » pour préparer les PNG.");
+}
+
+async function convert() {
+  if (!pdf) return;
+  let list;
+  try { list = parseRange($("range").value, pdf.numPages); } catch (e) { $("stat").textContent = e.message; return; }
+  $("conv").disabled = true; say("");
+  urls.splice(0).forEach(u => URL.revokeObjectURL(u));
+  $("metro").innerHTML = ""; pages = [];
+  const scale = +$("dpi").value / 72, MAX = 12000;
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const n = list[i];
+      $("stat").textContent = "Page " + n + " (" + (i + 1) + "/" + list.length + ")";
+      const page = await pdf.getPage(n);
+      let vp = page.getViewport({ scale });
+      const k = Math.min(1, MAX / Math.max(vp.width, vp.height));
+      if (k < 1) vp = page.getViewport({ scale: scale * k });
+      const c = document.createElement("canvas");
+      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      const blob = await new Promise(r => c.toBlob(r, "image/png"));
+      c.width = c.height = 0; page.cleanup();
+      pages.push({ n, blob });
+      const u = URL.createObjectURL(blob); urls.push(u);
+      const st = document.createElement("div"); st.className = "st";
+      const img = document.createElement("img"); img.src = u; img.alt = "Page " + n;
+      const lab = document.createElement("span"); lab.textContent = n;
+      st.append(img, lab); $("metro").append(st);
+      setProg(i + 1, list.length);
+    }
+    const mb = pages.reduce((s, p) => s + p.blob.size, 0) / 1048576;
+    $("stat").textContent = pages.length + " PNG · " + mb.toFixed(1).replace(".", ",") + " Mo";
+    dirty = false;
+    setPngReady(true); say("");
+  } catch (e) {
+    $("stat").textContent = "Erreur : " + (e.message || e);
+  }
+  $("conv").disabled = false;
+}
+
+/* Écriture directe (app de bureau) */
+async function deskSave() {
+  let dir = $("dir").value.trim().replace(/[\/\\]+$/, "");
+  if (!dir) { say("Indique un dossier.", "err"); return; }
+  const total = pdf.numPages, btn = $("deskSave");
+  btn.disabled = true;
+  try {
+    if (!confirmOverwrite) {
+      let clash = 0;
+      for (const p of pages) if (await desk.fs.exists(dir + "/" + fileName(p.n, total))) clash++;
+      if (clash) {
+        confirmOverwrite = true;
+        say(clash + " fichier(s) du même nom existent déjà dans ce dossier. Clique à nouveau pour les remplacer.", "err");
+        btn.disabled = false; return;
+      }
+    }
+    await desk.fs.mkdir(dir, { recursive: true });
+    for (let i = 0; i < pages.length; i++) {
+      say("Écriture " + (i + 1) + "/" + pages.length + "…");
+      await desk.fs.writeFile(dir + "/" + fileName(pages[i].n, total), new Uint8Array(await pages[i].blob.arrayBuffer()));
+    }
+    confirmOverwrite = false;
+    say(pages.length + " PNG enregistrés dans " + dir, "ok");
+    $("deskOpen").classList.remove("hide");
+    $("deskOpen").onclick = () => desk.shell.showItemInFolder(dir + "/" + fileName(pages[0].n, total)).catch(e => say(e.message, "err"));
+  } catch (e) {
+    const m = String(e.message || e);
+    say(m.startsWith("EPERM") ? "Accès aux fichiers refusé. Autorise l'accès complet dans les permissions de l'app." : "Échec : " + m, "err");
+  }
+  btn.disabled = false;
+}
+
+/* Sélecteur de dossier natif (Finder sur Mac, Explorateur sur Windows, zenity sur Linux) */
+async function browse() {
+  const btn = $("browse"); btn.disabled = true; say("Fenêtre de choix du dossier ouverte…");
+  try {
+    const plat = await desk.os.platform();
+    let cmd;
+    if (plat === "darwin") cmd = `osascript -e 'activate' -e 'POSIX path of (choose folder with prompt "Dossier de destination des PNG" default location (path to downloads folder))'`;
+    else if (plat === "win32") cmd = `powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Dossier de destination des PNG'; if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }"`;
+    else cmd = `zenity --file-selection --directory --title="Dossier de destination des PNG"`;
+    const r = await desk.childProcess.exec(cmd, { timeout: 600000 });
+    const p = (r.stdout || "").trim();
+    if (r.code === 0 && p) {
+      $("dir").value = p.length > 1 ? p.replace(/[\/\\]+$/, "") : p;
+      confirmOverwrite = false;
+      say("Dossier choisi : " + $("dir").value, "ok");
+    } else say("Aucun dossier choisi.");
+  } catch (e) {
+    const m = String(e.message || e);
+    say(m.startsWith("EPERM") ? "Accès refusé : autorise l'accès complet dans les permissions de l'app." : "Impossible d'ouvrir le sélecteur (" + m + "). Tape le chemin à la main.", "err");
+  }
+  btn.disabled = false;
+}
+
+/* Sélecteur de dossier du navigateur (si disponible) */
+async function pickSave() {
+  let handle;
+  try { handle = await window.showDirectoryPicker({ mode: "readwrite" }); }
+  catch (e) {
+    if (e.name === "AbortError") return;
+    $("pick").classList.add("hide");
+    say("Le choix de dossier n'est pas permis ici : utilise le ZIP.", "err"); return;
+  }
+  try {
+    for (let i = 0; i < pages.length; i++) {
+      say("Écriture " + (i + 1) + "/" + pages.length + "…");
+      const fh = await handle.getFileHandle(fileName(pages[i].n, pdf.numPages), { create: true });
+      const w = await fh.createWritable(); await w.write(pages[i].blob); await w.close();
+    }
+    say(pages.length + " PNG enregistrés dans « " + handle.name + " »", "ok");
+  } catch (e) { say("Échec de l'écriture : " + (e.message || e), "err"); }
+}
+
+/* Archive ZIP */
+async function zipSave() {
+  if (!window.JSZip) { say("La création de ZIP n'a pas pu se charger.", "err"); return; }
+  $("zip").disabled = true; say("Création du ZIP…");
+  try {
+    const z = new JSZip();
+    for (const p of pages) z.file(fileName(p.n, pdf.numPages), p.blob);
+    const blob = await z.generateAsync({ type: "blob", compression: "STORE" });
+    const name = safe($("prefix").value) + "_png.zip";
+    const dl = await use("downloads");
+    if (dl) {
+      try { await dl.save({ filename: name, data: blob }); say("ZIP enregistré : décompresse-le dans le dossier de ton choix.", "ok"); }
+      catch (e) {
+        const c = e && e.code;
+        say(c === "declined" ? "Enregistrement annulé." : c === "rate_limited" ? "Une demande est déjà ouverte, réessaie dans un instant." : c === "host_unavailable" ? "Cette app ne peut pas enregistrer de fichiers : ouvre l'outil dans un navigateur." : "Le téléchargement a échoué (" + (c || e) + ").", "err");
+      }
+    } else {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      say("ZIP envoyé au téléchargement.", "ok");
+    }
+  } catch (e) { say("Échec du ZIP : " + (e.message || e), "err"); }
+  $("zip").disabled = false;
+}
+
+/* ---------- Vidéo diaporama ---------- */
+const vsay = (t, kind) => { const m = $("vmsg"); m.textContent = t; m.className = "msg " + (kind || ""); };
+const fmtDur = s => { s = Math.round(s); return Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0") + " s"; };
+let vStop = false, vBusy = false;
+
+function videoPages() {
+  try { return parseRange($("range").value, pdf.numPages); } catch (e) { return null; }
+}
+
+function updateFilm() {
+  if (!pdf) return;
+  const list = videoPages(), film = $("film");
+  if (!list) { film.innerHTML = ""; $("vdur").textContent = ""; return; }
+  const fade = +$("vfade").value > 0, n = Math.min(list.length, 40);
+  film.innerHTML = Array.from({ length: n }, (_, i) => "<i></i>" + (fade && i < n - 1 ? '<i class="fade"></i>' : "")).join("");
+  $("vdur").textContent = fmtDur(list.length * +$("vint").value);
+}
+
+async function videoSize() {
+  const s = +$("vres").value, long = Math.round(s * 16 / 9), even = x => Math.max(2, Math.round(x / 2) * 2);
+  const f = $("vfmt").value;
+  if (f === "land") return [long, s];
+  if (f === "port") return [s, long];
+  const first = await pdf.getPage(videoPages()[0]);
+  const v = first.getViewport({ scale: 1 }), r = v.width / v.height;
+  return r >= 1 ? [long, even(long / r)] : [even(long * r), long];
+}
+
+async function pickCodec(W, H, bitrate) {
+  for (const codec of ["avc1.640033", "avc1.4d0033", "avc1.42e033", "avc1.640028", "avc1.42001f"]) {
+    try {
+      const s = await VideoEncoder.isConfigSupported({ codec, width: W, height: H, bitrate, framerate: 30 });
+      if (s.supported) return codec;
+    } catch (e) { /* essai suivant */ }
+  }
+  return null;
+}
+
+async function pageBitmap(n, W, H) {
+  const page = await pdf.getPage(n);
+  const v1 = page.getViewport({ scale: 1 });
+  const vp = page.getViewport({ scale: Math.min(W / v1.width, H / v1.height) });
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
+  const x = c.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+  await page.render({ canvasContext: x, viewport: vp }).promise;
+  page.cleanup();
+  const bmp = await createImageBitmap(c);
+  c.width = c.height = 0;
+  return bmp;
+}
+
+async function makeVideo() {
+  if (vBusy || !pdf) return;
+  const list = videoPages();
+  if (!list) { vsay("Le champ « Pages » contient une plage invalide.", "err"); return; }
+  if (!window.VideoEncoder || !window.Mp4Muxer) {
+    vsay("Ce navigateur ne sait pas encoder de vidéo. Utilise une version récente de Safari ou Chrome, ou l'app installée.", "err"); return;
+  }
+  vBusy = true; vStop = false;
+  $("vgo").disabled = true; $("vstop").classList.remove("hide");
+  $("vprog").style.width = "0";
+  const fps = 30, interval = +$("vint").value, bg = $("vbg").value;
+  const hold = Math.max(1, Math.round(interval * fps));
+  const fadeN = Math.min(Math.round(+$("vfade").value * fps), Math.floor(hold / 2));
+  let enc = null, cur = null, next = null;
+  try {
+    const [W, H] = await videoSize();
+    const bitrate = Math.round(W * H * 3);
+    const codec = await pickCodec(W, H, bitrate);
+    if (!codec) throw new Error("encodage H.264 " + W + "×" + H + " non pris en charge ici, essaie une qualité plus basse");
+    const target = new Mp4Muxer.ArrayBufferTarget();
+    const muxer = new Mp4Muxer.Muxer({ target, video: { codec: "avc", width: W, height: H, frameRate: fps }, fastStart: "in-memory" });
+    let encErr = null;
+    enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => { encErr = e; } });
+    enc.configure({ codec, width: W, height: H, bitrate, framerate: fps, avc: { format: "avc" } });
+
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const x = c.getContext("2d");
+    const put = (bmp, a) => { x.globalAlpha = a; x.drawImage(bmp, Math.round((W - bmp.width) / 2), Math.round((H - bmp.height) / 2)); };
+    const total = list.length * hold;
+    let t = 0;
+    cur = await pageBitmap(list[0], W, H);
+    for (let i = 0; i < list.length; i++) {
+      if (i + 1 < list.length) next = await pageBitmap(list[i + 1], W, H);
+      for (let f = 0; f < hold; f++, t++) {
+        if (vStop) throw new Error("stop");
+        if (encErr) throw encErr;
+        const fading = next && fadeN && f >= hold - fadeN;
+        if (f === 0 || fading) {
+          x.globalAlpha = 1; x.fillStyle = bg; x.fillRect(0, 0, W, H);
+          put(cur, 1);
+          if (fading) put(next, (f - (hold - fadeN) + 1) / (fadeN + 1));
+        }
+        const frame = new VideoFrame(c, { timestamp: Math.round(t * 1e6 / fps), duration: Math.round(1e6 / fps) });
+        enc.encode(frame, { keyFrame: t % (fps * 2) === 0 });
+        frame.close();
+        while (enc.encodeQueueSize > 6) await new Promise(r => setTimeout(r, 2));
+        if (t % 15 === 0) {
+          $("vprog").style.width = (t / total * 100) + "%";
+          vsay("Page " + list[i] + " · " + Math.round(t / total * 100) + " %");
+          await new Promise(r => setTimeout(r, 0));
+        }
+      }
+      cur.close(); cur = next; next = null;
+    }
+    await enc.flush();
+    muxer.finalize();
+    $("vprog").style.width = "100%";
+    const blob = new Blob([target.buffer], { type: "video/mp4" });
+    const name = safe($("prefix").value) + "_diaporama.mp4";
+    vsay("Vidéo prête (" + (blob.size / 1048576).toFixed(1).replace(".", ",") + " Mo), enregistrement…");
+    await saveVideo(name, blob);
+  } catch (e) {
+    if (String(e && e.message) === "stop") vsay("Création annulée.");
+    else vsay("Échec de la vidéo : " + (e.message || e), "err");
+    $("vprog").style.width = "0";
+  }
+  try { if (enc && enc.state !== "closed") enc.close(); } catch (e) { /* déjà fermé */ }
+  if (cur) cur.close(); if (next) next.close();
+  vBusy = false; $("vgo").disabled = false; $("vstop").classList.add("hide");
+}
+
+async function saveVideo(name, blob) {
+  if (desk && desk.fs) {
+    const dir = $("dir").value.trim().replace(/[\/\\]+$/, "");
+    if (!dir) { vsay("Indique un dossier de destination plus haut.", "err"); return; }
+    let path = dir + "/" + name, k = 2;
+    while (await desk.fs.exists(path)) path = dir + "/" + name.replace(/\.mp4$/, "_" + k++ + ".mp4");
+    await desk.fs.mkdir(dir, { recursive: true });
+    await desk.fs.writeFile(path, new Uint8Array(await blob.arrayBuffer()));
+    vsay("Vidéo enregistrée : " + path, "ok");
+    desk.shell.showItemInFolder(path).catch(() => {});
+    return;
+  }
+  const dl = await use("downloads");
+  if (dl) {
+    try { await dl.save({ filename: name, data: blob }); vsay("Vidéo enregistrée.", "ok"); }
+    catch (e) {
+      const c = e && e.code;
+      vsay(c === "declined" ? "Enregistrement annulé." : c === "host_unavailable" ? "Cette app ne peut pas enregistrer de fichiers : ouvre l'outil dans un navigateur." : "L'enregistrement a échoué (" + (c || e) + ").", "err");
+    }
+    return;
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  vsay("Vidéo envoyée au téléchargement.", "ok");
+}
+
+function drawIcon() {
+  const c = document.createElement("canvas"); c.width = c.height = 256;
+  const x = c.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, 256, 256);
+  x.fillStyle = "#e6261f"; x.fillRect(0, 112, 256, 32);
+  [56, 128, 200].forEach((cx, i) => {
+    x.fillStyle = "#111"; x.fillRect(cx - 34, 60, 68, 88);
+    x.fillStyle = i ? "#fff" : "#e6261f"; x.fillRect(cx - 28, 66, 56, 76);
+    x.beginPath(); x.arc(cx, 196, 20, 0, 7); x.fillStyle = "#fff"; x.fill();
+    x.lineWidth = 10; x.strokeStyle = "#e6261f"; x.stroke();
+  });
+  return c.toDataURL("image/png");
+}
+
+/* Événements */
+const drop = $("drop");
+$("file").addEventListener("change", e => loadFile(e.target.files[0]));
+["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, () => drop.classList.remove("over")));
+drop.addEventListener("drop", e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
+["dpi", "range", "prefix"].forEach(id => $(id).addEventListener("input", () => { if (id === "prefix") { confirmOverwrite = false; return; } markDirty(); }));
+$("dir").addEventListener("input", () => { confirmOverwrite = false; });
+$("conv").addEventListener("click", convert);
+$("deskSave").addEventListener("click", deskSave);
+$("browse").addEventListener("click", browse);
+$("vgo").addEventListener("click", makeVideo);
+$("vstop").addEventListener("click", () => { vStop = true; });
+["vint", "vfade"].forEach(id => $(id).addEventListener("change", updateFilm));
+$("pick").addEventListener("click", pickSave);
+$("zip").addEventListener("click", zipSave);
+if (window.showDirectoryPicker) $("pick").classList.remove("hide");
+
+use("desktop").then(async d => {
+  desk = d;
+  if (d && d.fs) {
+    $("deskBox").classList.remove("hide"); $("webBox").classList.add("hide");
+    d.app.dock.setIcon(drawIcon()).catch(() => {});
+    return;
+  }
+  const state = d && d.install ? await d.install.state().catch(() => "unavailable") : "unavailable";
+  if (state === "available" || state === "installed") {
+    const open = state === "installed" && d.install.open;
+    $("inst").classList.remove("hide");
+    $("instBtn").textContent = open ? "Ouvrir l'app" : "Installer comme app";
+    $("instBtn").onclick = () => (open ? d.install.open() : d.install.request()).catch(() => {});
+  }
+});
+}
+</script>
+</body>
+</html>
